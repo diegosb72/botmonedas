@@ -1,0 +1,93 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: bot
+      POSTGRES_DB: botmonedas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bot -d botmonedas"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    cpus: 1.0
+    mem_limit: 512m
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    cpus: 0.5
+    mem_limit: 256m
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://bot:${POSTGRES_PASSWORD}@db:5432/botmonedas
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - browser_profile:/data/browser-profile
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    cpus: 1.0
+    mem_limit: 512m
+  browser-login:
+    profiles: [manual-login]
+    build:
+      context: .
+      dockerfile: Dockerfile.browser
+    command: [login]
+    env_file: .env
+    ports:
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - browser_profile:/data/browser-profile
+    shm_size: 512m
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6080/vnc.html', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    cpus: 1.5
+    mem_limit: 1g
+  browser-session:
+    profiles: [session]
+    build:
+      context: .
+      dockerfile: Dockerfile.browser
+    command: [session]
+    env_file: .env
+    volumes:
+      - browser_profile:/data/browser-profile
+    shm_size: 512m
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    cpus: 1.5
+    mem_limit: 1g
+
+volumes:
+  postgres_data:
+  redis_data:
+  browser_profile:

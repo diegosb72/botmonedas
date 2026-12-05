@@ -1,0 +1,1 @@
+"""Notificaciones salientes (Discord webhook)."""
