@@ -29,6 +29,17 @@ SEARCHES_PER_HOUR_LIMIT: int = 900
 # configuración durante un fin de semana completo sin supervisión.
 SEARCHES_PER_24H_LIMIT: int = 4500
 
+# Objetivos conservadores propuestos, no límites observados ni garantías de EA.
+# Son más restrictivos que los máximos absolutos de 900/h y 4500/24h.
+# Todavía NO se aplican: el limiter M0 no es atómico ni usa ventanas móviles.
+TARGET_SEARCHES_PER_HOUR: int = 699
+TARGET_SEARCHES_PER_24H: int = 2499
+# Duración máxima propuesta por sesión; aún no existe enforcement persistente.
+MAX_SESSION_DURATION_SECONDS: int = 5 * 60 * 60
+# Intervalo propuesto para revisión de filtros; no está implementada la rotación.
+FILTER_REVIEW_MIN_SEARCHES: int = 100
+FILTER_REVIEW_MAX_SEARCHES: int = 150
+
 # Separación mínima entre búsquedas consecutivas. Dos peticiones pegadas
 # son indistinguibles de un scraper; 2 s imita el ritmo de un humano que
 # mira resultados antes de repetir la búsqueda (regla n.º 2).
@@ -56,8 +67,8 @@ CIRCUIT_BREAKER_COOLDOWN_SECONDS: int = 900
 RATE_LIMIT_BACKOFF_MIN_SECONDS: int = 240
 RATE_LIMIT_BACKOFF_MAX_SECONDS: int = 480
 
-# Keepalive de sesión cada 10 min: una visita ligera a la Web App mantiene
-# la cookie de sesión viva sin generar tráfico de mercado innecesario (M1).
+# Intervalo previsto para el ping de sesión; la visita actual NO demuestra
+# que la sesión se renueve. Falta verificar la petición real antes de activarlo.
 KEEPALIVE_INTERVAL_SECONDS: int = 600
 
 # Tope de operaciones por hora en modo live (M4). Con el presupuesto

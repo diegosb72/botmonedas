@@ -19,7 +19,7 @@ Ubuntu 24.04 con Docker Engine y Compose plugin instalados (Docker es el único 
 
 Backup: `make backup` crea un dump `pg_dump` en `backups/` con permisos restrictivos. Almacénalo cifrado fuera del host y verifica su restauración periódicamente; contiene datos sensibles. Para restaurar, con servicios en marcha y tras comprobar el destino: `docker compose exec -T db pg_restore -U bot -d botmonedas --clean --if-exists < backups/FICHERO.dump`. La restauración modifica la BD; ensáyala primero en una instancia aislada. El perfil de navegador también será sensible y requiere una estrategia de backup separada cuando exista M1.
 
-## M1: sesión manual y keepalive
+## M1: sesión manual y navegación periódica (ping real pendiente)
 
 **Recomendación:** usar túnel SSH/VPN y mantener noVNC en localhost, en lugar de publicarlo en Internet. noVNC y VNC no tienen contraseña: cualquier usuario con acceso al puerto local puede controlar el navegador y ver credenciales. No dejes el servicio abierto tras usarlo.
 
@@ -52,3 +52,5 @@ Las rutas y estructuras reales de FC 27 son desconocidas. No rellenes los `UT_*`
 - 494: mercado bloqueado; parar y revisar manualmente, no insistir.
 - 429/512/521: parar y aplicar backoff de 4–8 minutos cuando esté implementado; no reintentar desde este esqueleto.
 - Cambio de formato/campo ausente: parar; preservar captura anonimizada y revisar parser. No inventar valores.
+
+Para capturar la petición de estado sin divulgar secretos y probar la persistencia, consulta [CAPTURA_SESION_M1.md](docs/CAPTURA_SESION_M1.md). La limpieza automática de locks de Chromium no está habilitada porque `flock` no demuestra que no haya procesos externos vivos.
