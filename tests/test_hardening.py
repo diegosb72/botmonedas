@@ -68,3 +68,52 @@ def test_state_requires_explicit_reset() -> None:
         state.transition(SessionState.AUTHENTICATED)
     state.reset()
     assert state.get() is SessionState.UNKNOWN
+
+
+def test_parallel_burst_only_one_permission() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    redis = fakeredis.FakeRedis()
+    limiter = SlidingWindowLimiter(redis)
+
+    def attempt() -> bool:
+        try:
+            limiter.acquire()
+            return True
+        except BudgetExhausted:
+            return False
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        assert sum(pool.map(lambda _: attempt(), range(20))) == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_probe_is_unknown_and_does_not_call() -> None:
+    from unittest.mock import AsyncMock
+
+    from botmonedas.browser.keepalive import probe_session
+
+    client = fakeredis.FakeRedis()
+    probe = AsyncMock()
+    state = SessionStateStore(client)
+    breaker = PersistentBreaker(client)
+    assert await probe_session("", probe, state, breaker) == "unknown"
+    probe.assert_not_awaited()
+    assert not breaker.is_open()
+
+
+@pytest.mark.asyncio
+async def test_captcha_opens_breaker_and_persists_state() -> None:
+    from unittest.mock import AsyncMock
+
+    from botmonedas.browser.keepalive import probe_session
+
+    client = fakeredis.FakeRedis()
+    state = SessionStateStore(client)
+    breaker = PersistentBreaker(client)
+    assert (
+        await probe_session("/fixture", AsyncMock(return_value=(458, "")), state, breaker)
+        == "captcha"
+    )
+    assert state.get() == SessionState.CAPTCHA
+    assert breaker.is_open()

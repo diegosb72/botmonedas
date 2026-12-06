@@ -208,14 +208,23 @@ class SafetySettings(BaseSettings):
     """Límites configurables para futuras operaciones, todavía no conectadas."""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Mantiene margen bajo el techo absoluto horario.
     requests_per_hour: int = Field(default=700, gt=0, le=900)
+    # Acota actividad en 24 horas; no es una cuota oficial.
     requests_per_day: int = Field(default=2500, gt=0, le=4500)
+    # Separación mínima entre peticiones.
     min_request_gap_seconds: float = Field(default=2.0, ge=2.0)
+    # Acota el número de pujas y compras por día móvil.
     transactions_per_day: int = Field(default=100, gt=0)
+    # Limita sesiones largas sin revisión humana.
     max_session_seconds: int = Field(default=5 * 3600, gt=0)
+    # Punto de revisión periódico de criterios de búsqueda.
     filter_rotation_searches: int = Field(default=120, gt=0)
+    # Tres fallos consecutivos obligan a detenerse.
     breaker_failure_threshold: int = Field(default=3, gt=0)
+    # Margen de recuperación ante errores temporales.
     backoff_min_seconds: int = Field(default=240, ge=240)
+    # Tope de la espera aleatoria en errores temporales.
     backoff_max_seconds: int = Field(default=480, le=480, ge=240)
     # Sin evidencia de tráfico no se habilita ningún endpoint.
     ut_session_probe_path: str = ""

@@ -35,14 +35,17 @@ class SessionStateStore:
         return SessionState(value.decode() if isinstance(value, bytes) else value)
 
     def transition(self, state: SessionState) -> None:
-        if self.get() in (
-            SessionState.EXPIRED,
-            SessionState.CAPTCHA,
-            SessionState.LOCKED,
-            SessionState.BLOCKED,
-        ):
+        script = """
+local current = redis.call('GET', KEYS[1])
+if current == 'expired' or current == 'captcha' or current == 'locked' or current == 'blocked' then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+"""
+        result = self.client.eval(script, 1, self.key, state.value)  # type: ignore[attr-defined]
+        if not result:
             raise ValueError("Estado bloqueado: requiere reset manual")
-        self.client.set(self.key, state.value)  # type: ignore[attr-defined]
 
     def reset(self) -> None:
         self.client.set(self.key, SessionState.UNKNOWN.value)  # type: ignore[attr-defined]
