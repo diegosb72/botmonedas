@@ -245,3 +245,96 @@ def build_redis_rate_limiter(redis_url: str) -> RateLimiter:
     client.ping()
     log.info("RateLimiter conectado a Redis", extra={"extra_fields": {"redis": redis_url}})
     return RateLimiter(RedisBucketStore(client))
+
+
+# Toda la comprobación y la reserva ocurren en Redis, con su reloj, en una
+# sola transacción Lua. Las claves sin caducar jamás son expulsadas por Redis.
+_SLIDING_LUA = """
+local now = redis.call('TIME')
+local ms = now[1] * 1000 + math.floor(now[2] / 1000)
+local hour, day, tx, last, seq = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
+local hourly, daily = tonumber(ARGV[1]), tonumber(ARGV[2])
+local txlimit, gap = tonumber(ARGV[3]), tonumber(ARGV[4])
+local is_tx = ARGV[5] == '1'
+local hourspan, dayspan = 3600000, 86400000
+redis.call('ZREMRANGEBYSCORE', hour, '-inf', ms-hourspan)
+redis.call('ZREMRANGEBYSCORE', day, '-inf', ms-dayspan)
+redis.call('ZREMRANGEBYSCORE', tx, '-inf', ms-dayspan)
+local wait = 0
+local previous = tonumber(redis.call('GET', last) or '0')
+wait = math.max(wait, previous + gap - ms)
+local function check(key, limit, span)
+  if redis.call('ZCARD', key) >= limit then
+    local offset = redis.call('ZCARD', key) - limit
+    local oldest = redis.call('ZRANGE', key, offset, offset, 'WITHSCORES')
+    wait = math.max(wait, tonumber(oldest[2]) + span - ms)
+  end
+end
+check(hour, hourly, hourspan)
+check(day, daily, dayspan)
+if is_tx then check(tx, txlimit, dayspan) end
+if wait > 0 then return {0, wait} end
+local id = tostring(ms) .. ':' .. tostring(redis.call('INCR', seq))
+redis.call('ZADD', hour, ms, id)
+redis.call('ZADD', day, ms, id)
+if is_tx then redis.call('ZADD', tx, ms, id) end
+redis.call('SET', last, ms, 'PX', math.max(gap, 1))
+redis.call('PEXPIRE', hour, hourspan)
+redis.call('PEXPIRE', day, dayspan)
+if is_tx then redis.call('PEXPIRE', tx, dayspan) end
+redis.call('PEXPIRE', seq, dayspan)
+return {1, 0}
+"""
+
+
+class BudgetExhausted(RuntimeError):
+    """Presupuesto agotado; espera mínima antes de volver a intentar."""
+
+    def __init__(self, retry_after_seconds: float) -> None:
+        self.retry_after_seconds = retry_after_seconds
+        super().__init__(f"Presupuesto agotado; esperar {retry_after_seconds:.3f} s")
+
+
+class SlidingWindowLimiter:
+    """Reservas atómicas en Redis; aislado del cliente de mercado M0."""
+
+    def __init__(
+        self,
+        client: object,
+        *,
+        hourly: int = 700,
+        daily: int = 2500,
+        transactions_daily: int = 100,
+        gap_seconds: float = 2.0,
+        jitter_min_seconds: float = 0.0,
+        jitter_max_seconds: float = 0.5,
+        prefix: str = "botmonedas:budget",
+    ) -> None:
+        if min(hourly, daily, transactions_daily) <= 0 or gap_seconds < 2:
+            raise ValueError("límites inválidos o gap inferior al mínimo de seguridad")
+        if not 0 <= jitter_min_seconds <= jitter_max_seconds:
+            raise ValueError("jitter inválido")
+        self._client = client
+        self._hourly = hourly
+        self._daily = daily
+        self._tx = transactions_daily
+        self._gap = gap_seconds
+        self._jitter_min = jitter_min_seconds
+        self._jitter_max = jitter_max_seconds
+        self._keys = [f"{prefix}:{suffix}" for suffix in ("hour", "day", "tx", "last", "seq")]
+
+    def acquire(self, *, transaction: bool = False) -> float:
+        """Reserva permiso o falla cerrado; devuelve jitter a aplicar por el llamante."""
+        result = self._client.eval(  # type: ignore[attr-defined]
+            _SLIDING_LUA,
+            len(self._keys),
+            *self._keys,
+            self._hourly,
+            self._daily,
+            self._tx,
+            int(self._gap * 1000),
+            int(transaction),
+        )
+        if int(result[0]) != 1:
+            raise BudgetExhausted(int(result[1]) / 1000)
+        return random.uniform(self._jitter_min, self._jitter_max)
