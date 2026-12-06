@@ -201,3 +201,21 @@ def fresh_settings(**overrides: object) -> Settings:
 
 # Alias usado en type hints de firmas públicas de otros módulos.
 SettingsField = Field
+
+
+# Límites iniciales conservadores; no son garantías ni cuotas oficiales de EA.
+class SafetySettings(BaseSettings):
+    """Límites configurables para futuras operaciones, todavía no conectadas."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    requests_per_hour: int = Field(default=700, gt=0, le=900)
+    requests_per_day: int = Field(default=2500, gt=0, le=4500)
+    min_request_gap_seconds: float = Field(default=2.0, ge=2.0)
+    transactions_per_day: int = Field(default=100, gt=0)
+    max_session_seconds: int = Field(default=5 * 3600, gt=0)
+    filter_rotation_searches: int = Field(default=120, gt=0)
+    breaker_failure_threshold: int = Field(default=3, gt=0)
+    backoff_min_seconds: int = Field(default=240, ge=240)
+    backoff_max_seconds: int = Field(default=480, le=480, ge=240)
+    # Sin evidencia de tráfico no se habilita ningún endpoint.
+    ut_session_probe_path: str = ""
