@@ -1,66 +1,66 @@
-"""Proceso M1: solo navegación de keepalive; ninguna operación de mercado."""
+"""M1: orquestador sin peticiones de mercado ni sonda sin validar."""
 
 from __future__ import annotations
 
 import asyncio
 import signal
 
+import redis
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from botmonedas.browser.keepalive import probe_session
 from botmonedas.browser.session import PersistentBrowser
-from botmonedas.config import KEEPALIVE_INTERVAL_SECONDS, get_settings
+from botmonedas.browser.session_state import SessionState, SessionStateStore
+from botmonedas.config import KEEPALIVE_INTERVAL_SECONDS, SafetySettings, get_settings
+from botmonedas.core.breaker import PersistentBreaker
 from botmonedas.core.logging import configure_logging, get_logger
 
 log = get_logger(__name__)
 
 
 async def run() -> None:
-    """Abre el perfil y recarga la Web App cada diez minutos.
-
-    La recarga no demuestra que la sesión esté autenticada; la verificación
-    de la sesión depende de evidencia real todavía no disponible.
-    """
+    """Abre el perfil; no afirma autenticación hasta validar la sonda real."""
     settings = get_settings()
+    safety = SafetySettings()
     settings.browser_headless = True
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    client = redis.Redis.from_url(settings.redis_url)
+    client.ping()
+    state = SessionStateStore(client)
+    breaker = PersistentBreaker(client, safety.breaker_failure_threshold)
+    if breaker.is_open() or state.get() not in (SessionState.UNKNOWN, SessionState.AUTHENTICATED):
+        raise RuntimeError("Sesión o breaker bloqueado; intervención manual requerida")
     async with PersistentBrowser(settings) as browser:
         await browser.page.goto(settings.webapp_url, wait_until="domcontentloaded")
 
-        async def refresh() -> None:
+        async def check() -> None:
+            # TODO: inyectar probe real solo después de validar tráfico y respuesta.
             try:
-                response = await browser.page.goto(
-                    settings.webapp_url, wait_until="domcontentloaded"
-                )
-                status = response.status if response else None
-                log.info(
-                    "Keepalive: navegación terminada; autenticación no verificada",
-                    extra={"extra_fields": {"status": status}},
-                )
+                await probe_session(safety.ut_session_probe_path, None, state, breaker)
+                if breaker.is_open():
+                    stop.set()
             except Exception:
-                log.exception("Keepalive falló; sesión no verificada")
+                log.exception("Sonda falló")
+                if breaker.is_open():
+                    stop.set()
 
         scheduler = AsyncIOScheduler()
         scheduler.add_job(
-            refresh,
-            "interval",
-            seconds=KEEPALIVE_INTERVAL_SECONDS,
-            id="keepalive",
-            max_instances=1,
-            coalesce=True,
+            check, "interval", seconds=KEEPALIVE_INTERVAL_SECONDS, max_instances=1, coalesce=True
         )
         scheduler.start()
-        log.info("Keepalive programado cada 10 minutos; autenticación no verificada")
         try:
+            await check()
             await stop.wait()
         finally:
             scheduler.shutdown(wait=False)
 
 
 def main() -> None:
-    """Arranca únicamente el proceso de sesión M1."""
+    """Arranca el proceso de sesión M1."""
     configure_logging()
     asyncio.run(run())
 

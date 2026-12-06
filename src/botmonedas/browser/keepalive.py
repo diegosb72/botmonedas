@@ -57,3 +57,38 @@ async def keepalive(
 
     log.info("Keepalive OK", extra={"extra_fields": {"url": page.url}})
     return KeepaliveResult(KeepaliveStatus.OK)
+
+
+async def probe_session(
+    path: str,
+    probe: object | None,
+    state_store: object,
+    breaker: object,
+) -> str:
+    """Comprueba una respuesta inyectada; sin contrato validado nunca llama a EA.
+
+    TODO: conectar una sonda autenticada solo tras validar método, ruta y
+    estructura con una captura real. Un 200 aislado no demuestra login.
+    """
+    from botmonedas.browser.session_state import SessionState, classify
+
+    if not path or probe is None:
+        log.warning("Sonda de sesión no configurada o no validada; estado desconocido")
+        return SessionState.UNKNOWN.value
+    try:
+        status, url = await probe(path)  # type: ignore[operator]
+        state = classify(status, url)
+        state_store.transition(state)  # type: ignore[attr-defined]
+        if state in (
+            SessionState.EXPIRED,
+            SessionState.CAPTCHA,
+            SessionState.LOCKED,
+            SessionState.BLOCKED,
+        ):
+            breaker.fail(state.value, immediate=True)  # type: ignore[attr-defined]
+        elif state is SessionState.UNKNOWN:
+            breaker.fail("session_unverified")  # type: ignore[attr-defined]
+        return state.value
+    except Exception:
+        breaker.fail("session_probe_failed")  # type: ignore[attr-defined]
+        raise
