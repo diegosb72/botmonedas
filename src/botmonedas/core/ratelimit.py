@@ -265,7 +265,8 @@ local previous = tonumber(redis.call('GET', last) or '0')
 wait = math.max(wait, previous + gap - ms)
 local function check(key, limit, span)
   if redis.call('ZCARD', key) >= limit then
-    local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+    local offset = redis.call('ZCARD', key) - limit
+    local oldest = redis.call('ZRANGE', key, offset, offset, 'WITHSCORES')
     wait = math.max(wait, tonumber(oldest[2]) + span - ms)
   end
 end

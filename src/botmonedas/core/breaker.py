@@ -51,10 +51,17 @@ def main() -> None:
     from botmonedas.config import get_settings
 
     parser = argparse.ArgumentParser(description="Reset manual del breaker persistente")
-    parser.add_argument("action", choices=["reset"])
-    parser.parse_args()
-    PersistentBreaker(redis.Redis.from_url(get_settings().redis_url)).reset()
-    print("Breaker reseteado; verifica la sesión antes de operar.")
+    parser.add_argument("action", choices=["reset", "reset-session"])
+    args = parser.parse_args()
+    client = redis.Redis.from_url(get_settings().redis_url)
+    if args.action == "reset-session":
+        from botmonedas.browser.session_state import SessionStateStore
+
+        SessionStateStore(client).reset()
+        print("Estado de sesión a UNKNOWN; no implica autenticación.")
+    else:
+        PersistentBreaker(client).reset()
+        print("Breaker reseteado; verifica la sesión antes de operar.")
 
 
 if __name__ == "__main__":
