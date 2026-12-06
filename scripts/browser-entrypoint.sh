@@ -7,6 +7,7 @@ if ! flock -n 9; then
     echo 'Perfil ocupado: detén el otro servicio de navegador antes de continuar.' >&2
     exit 1
 fi
+printf "%s perfil bloqueado por pid=%s modo=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "${1:-unknown}"
 if [ "${1:-}" = session ]; then
     exec python -m botmonedas.browser.session_worker
 fi
